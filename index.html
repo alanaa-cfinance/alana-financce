@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#b02a8f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Alana Finance v21</title>
+<title>Alana Finance v22</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -315,7 +315,7 @@ nav .dk{font-style:normal}
 <body>
 <div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 <header>
-  <span class="brand"><i class="logo">💄</i><span>Alana Finance</span><small>v21</small></span>
+  <span class="brand"><i class="logo">💄</i><span>Alana Finance</span><small>v22</small></span>
   <span class="hbtns"><button class="ic nv" id="nuvem" title="Nuvem" aria-label="Estado da nuvem">💾</button><button class="ic" title="Alternar tema claro/escuro" aria-label="Alternar tema" onclick="toggleTema()">🌓</button></span>
 </header>
 
@@ -579,7 +579,7 @@ nav .dk{font-style:normal}
     </div>
     <div class="card">
       <h3>💾 Backup dos dados</h3>
-      <p class="hint">Com a nuvem ligada, seus dados ficam salvos no Firebase e aparecem em todos os aparelhos. O arquivo de backup é opcional.</p>
+      <p class="hint">Com a nuvem ligada, seus dados ficam salvos no Firebase e aparecem em todos os aparelhos. Um backup automático é guardado todo dia na nuvem (últimos 14). O arquivo de backup é opcional.</p>
       <div class="acoes">
         <button class="s" onclick="bkp()">Baixar backup (arquivo .json)</button>
         <label class="lbl">Restaurar backup<input type="file" accept=".json" style="display:none" onchange="rest(this)"></label>
@@ -591,6 +591,7 @@ nav .dk{font-style:normal}
       <p class="hint" id="nvInfo">Carregando…</p>
       <div class="acoes" id="nvAcoes" hidden>
         <button class="s" id="nvReenviar" type="button">Reenviar tudo para a nuvem</button>
+        <button class="s" id="nvRestAuto" type="button">Restaurar backup automático</button>
         <button class="s" id="nvSair" type="button">Sair da conta</button>
       </div>
     </div>
@@ -1928,12 +1929,12 @@ function rest(input){
 <script type="module">
 /* ============ Nuvem: login + sincronização em tempo real (Firebase) ============ */
 const FIREBASE_CONFIG = {
-  apiKey: "COLE_AQUI",
-  authDomain: "COLE_AQUI",
-  projectId: "COLE_AQUI",
-  storageBucket: "COLE_AQUI",
-  messagingSenderId: "COLE_AQUI",
-  appId: "COLE_AQUI"
+  apiKey: "AIzaSyCqz6QtSoJVT6gFm8YrW2x3U9UNqShqkAw",
+  authDomain: "alanafinance.firebaseapp.com",
+  projectId: "alanafinance",
+  storageBucket: "alanafinance.firebasestorage.app",
+  messagingSenderId: "720615958162",
+  appId: "1:720615958162:web:a551099949810d6f16e84b"
 };
 const configurado = !!FIREBASE_CONFIG.apiKey && !/COLE_AQUI/.test(FIREBASE_CONFIG.apiKey);
 const CDN = 'https://www.gstatic.com/firebasejs/10.14.1/';
@@ -1994,7 +1995,15 @@ async function boot(){
     fb.auth = fb.getAuth(app);
     try { fb.fdb = fb.initializeFirestore(app, {localCache: fb.persistentLocalCache({tabManager: fb.persistentMultipleTabManager()})}); }
     catch(e) { fb.fdb = fb.getFirestore(app); }
-    fb.onAuthStateChanged(fb.auth, u => { if (u) start(u); else { stop(); showOv('login'); setStatus('local'); } });
+    try { await fb.setPersistence(fb.auth, fb.browserSessionPersistence); } catch(e) { console.error(e); }
+    fb.onAuthStateChanged(fb.auth, u => {
+      if (u) start(u);
+      else {
+        stop(); clearTimeout(idleT);
+        try { if (localStorage.getItem('alana-migrado')){ localStorage.removeItem(KEY); db = normDb({}); try { render(); } catch(e) {} } } catch(e) {}
+        showOv('login'); setStatus('local');
+      }
+    });
   } catch(e) {
     console.error(e); hideOv(); setStatus('err', 'não consegui carregar o Firebase');
   }
@@ -2046,6 +2055,8 @@ async function start(u){
   persistLocal();
   try { render(); } catch(e) { console.error(e); }
   hideOv();
+  try { localStorage.setItem('alana-migrado', '1'); } catch(e) {}
+  idleReset(); snapshot(new Date().toISOString().slice(0, 10), true);
   setStatus(navigator.onLine ? 'ok' : 'off');
   if (migrar){ flush(); avisar('Dados enviados', 'Seus dados agora estão na nuvem.', 'ok', '☁️'); }
 }
@@ -2112,6 +2123,66 @@ function flush(){
 window.addEventListener('online', () => { if (uid) setStatus(inflight ? 'sync' : 'ok'); });
 window.addEventListener('offline', () => { if (uid) setStatus('off'); });
 
+
+/* ---- Segurança: sair por inatividade e limpar o aparelho ---- */
+const IDLE_MS = 10 * 60 * 1000; let idleT = null;
+function idleReset(){ clearTimeout(idleT); if (uid) idleT = setTimeout(() => encerrar(true), IDLE_MS); }
+['click','keydown','touchstart','mousemove','scroll'].forEach(ev => window.addEventListener(ev, idleReset, {passive:true}));
+async function encerrar(auto){
+  clearTimeout(idleT);
+  let enviado = true;
+  try { enviado = await Promise.race([fb.waitForPendingWrites(fb.fdb).then(() => true), new Promise(r => setTimeout(() => r(false), 4000))]); } catch(e) {}
+  stop();
+  try { await fb.signOut(fb.auth); } catch(e) {}
+  if (enviado){ try { await fb.terminate(fb.fdb); await fb.clearIndexedDbPersistence(fb.fdb); } catch(e) {} }
+  try { localStorage.removeItem(KEY); } catch(e) {}
+  location.reload();
+}
+
+/* ---- Backup automático dentro da nuvem (1 por dia, guarda os últimos 14) ---- */
+const KEEP = 14, LIM = 700000;
+async function snapshot(dia, soSeNaoExiste){
+  if (!uid || !synced || !navigator.onLine) return false;
+  try {
+    const col = fb.collection(fb.fdb, 'users', uid, 'backups'), metaRef = fb.doc(col, dia + '__meta');
+    if (soSeNaoExiste && (await fb.getDoc(metaRef)).exists()) return true;
+    const partes = [];
+    [...COLS, 'cfg'].forEach(c => {
+      const itens = c === 'cfg' ? [db.cfg || {}] : (db[c] || []);
+      let atual = [], tam = 0;
+      const fecha = () => { if (atual.length){ partes.push({c, json: JSON.stringify(atual)}); atual = []; tam = 0; } };
+      itens.forEach(o => { const t = JSON.stringify(o).length; if (tam + t > LIM) fecha(); atual.push(o); tam += t; });
+      fecha();
+    });
+    const ids = [];
+    for (let i = 0; i < partes.length; i += 4){
+      const b = fb.writeBatch(fb.fdb);
+      partes.slice(i, i + 4).forEach((p, k) => { const id = `${dia}__${i + k}`; ids.push(id); b.set(fb.doc(col, id), {kind:'part', dia, c:p.c, json:p.json}); });
+      await b.commit();
+    }
+    await fb.setDoc(metaRef, {kind:'meta', dia, ids, em: Date.now()});
+    const metas = (await fb.getDocs(fb.query(col, fb.where('kind', '==', 'meta')))).docs.map(d => d.data()).sort((a, b) => a.dia < b.dia ? 1 : -1);
+    for (const m of metas.slice(KEEP)){
+      const b = fb.writeBatch(fb.fdb); b.delete(fb.doc(col, m.dia + '__meta')); (m.ids || []).forEach(id => b.delete(fb.doc(col, id))); await b.commit();
+    }
+    return true;
+  } catch(e) { console.error('snapshot', e); return false; }
+}
+g('nvRestAuto').addEventListener('click', async () => {
+  if (!synced) return alert('Entre na conta e espere sincronizar.');
+  const col = fb.collection(fb.fdb, 'users', uid, 'backups');
+  const metas = (await fb.getDocs(fb.query(col, fb.where('kind', '==', 'meta')))).docs.map(d => d.data()).sort((a, b) => a.dia < b.dia ? 1 : -1);
+  if (!metas.length) return alert('Ainda não há backups automáticos.');
+  const dia = prompt('Backups automáticos disponíveis:\n\n' + metas.map(m => m.dia).join('\n') + '\n\nDigite a data que quer restaurar:');
+  const m = metas.find(x => x.dia === (dia || '').trim()); if (!m) return;
+  if (!confirm(`Restaurar o backup de ${m.dia}? Os dados atuais serão substituídos (uma cópia "${m.dia}-antes" é guardada antes).`)) return;
+  await snapshot(new Date().toISOString().slice(0, 10) + '-antes');
+  const novo = {cfg:{}}; COLS.forEach(c => novo[c] = []);
+  for (const id of m.ids){ const d = (await fb.getDoc(fb.doc(col, id))).data(); const arr = JSON.parse(d.json); if (d.c === 'cfg') novo.cfg = arr[0] || {}; else novo[d.c].push(...arr); }
+  db = normDb(novo); save(); try { render(); } catch(e) {}
+  avisar('Backup restaurado', m.dia, 'ok', '♻️');
+});
+
 /* ---- Login ---- */
 const erros = {
   'auth/invalid-credential':'E-mail ou senha incorretos.', 'auth/wrong-password':'E-mail ou senha incorretos.', 'auth/user-not-found':'E-mail ou senha incorretos.',
@@ -2134,9 +2205,7 @@ g('nvEsq').addEventListener('click', async () => {
 g('nvSair').addEventListener('click', async () => {
   if (inflight && !confirm('Há alterações que ainda não chegaram na nuvem. Sair mesmo assim?')) return;
   if (!confirm('Sair da conta? Os dados continuam salvos na nuvem.')) return;
-  try { await fb.signOut(fb.auth); } catch(e) {}
-  try { localStorage.removeItem(KEY); } catch(e) {}
-  location.reload();
+  await encerrar();
 });
 g('nvReenviar').addEventListener('click', () => {
   if (!synced) return;
